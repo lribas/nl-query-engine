@@ -1,0 +1,12 @@
+[package]
+name = "nlqe-schema"
+description = "NLQE semantic schema model."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+nlqe-core = { path = "../nlqe-core" }
+
+[lints]
+workspace = true
