@@ -737,14 +737,14 @@ Output c0 as \"count\"
 }
 #[test] fn diagnostics_not_guesses() {
     let d = &run("show oders").diagnostics[0];
-    assert_eq!((d.code, d.suggestions.clone()), (DiagnosticCode::UnknownEntity, vec!["order".to_string(), "orders".to_string()]));
+    assert_eq!((d.code, d.suggestions.clone()), (DiagnosticCode::UnknownEntity, vec!["orders".to_string(), "order".to_string()]));
     assert_eq!(run("show orders with age over 3").diagnostics[0].code, DiagnosticCode::UnknownField);
     assert_eq!(run("show orders with amount over \"cheap\"").diagnostics[0].code, DiagnosticCode::TypeMismatch);
     assert_eq!(run("how many orders sorted by amount").diagnostics[0].code, DiagnosticCode::Unsupported);
 }
 ```
 
-Plus `ambiguous_synonym_reported`: a test-local schema where two fields of one entity share synonym `value` → `show items with value over 3` yields M004 with 2 alternatives. (`suggest("oders", …)` gives `order` (distance 1) before `orders` (distance 1, then alphabetical) — hence the pinned order.)
+Plus `ambiguous_synonym_reported`: a test-local schema where two fields of one entity share synonym `value` → `show items with value over 3` yields M004 with 2 alternatives. (`suggest("oders", …)`: `orders` is distance 1, `order` distance 2 — hence the pinned order.)
 
 - [ ] **Step 2: Run** `cargo test -p nlqe-semantic` — expect compile failure.
 - [ ] **Step 3: Implement** `analyze`, `SchemaNames`, `suggest`.
