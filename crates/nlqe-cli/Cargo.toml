@@ -1,0 +1,22 @@
+[package]
+name = "nlqe-cli"
+description = "Command-line interface for NLQE."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "nlqe"
+path = "src/main.rs"
+
+[dependencies]
+nlqe-connector-mongodb = { path = "../nlqe-connector-mongodb" }
+nlqe-core = { path = "../nlqe-core" }
+nlqe-ir = { path = "../nlqe-ir" }
+nlqe-lexer = { path = "../nlqe-lexer" }
+nlqe-parser = { path = "../nlqe-parser" }
+nlqe-schema = { path = "../nlqe-schema" }
+nlqe-semantic = { path = "../nlqe-semantic" }
+
+[lints]
+workspace = true

@@ -3,6 +3,19 @@
 version = 4
 
 [[package]]
+name = "nlqe-cli"
+version = "0.1.0"
+dependencies = [
+ "nlqe-connector-mongodb",
+ "nlqe-core",
+ "nlqe-ir",
+ "nlqe-lexer",
+ "nlqe-parser",
+ "nlqe-schema",
+ "nlqe-semantic",
+]
+
+[[package]]
 name = "nlqe-connector-mongodb"
 version = "0.1.0"
 dependencies = [
