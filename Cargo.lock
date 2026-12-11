@@ -12,3 +12,11 @@ version = "0.1.0"
 dependencies = [
  "nlqe-core",
 ]
+
+[[package]]
+name = "nlqe-parser"
+version = "0.1.0"
+dependencies = [
+ "nlqe-core",
+ "nlqe-lexer",
+]

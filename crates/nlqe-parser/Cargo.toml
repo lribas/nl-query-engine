@@ -1,0 +1,13 @@
+[package]
+name = "nlqe-parser"
+description = "NLQE grammar representation, AST and parser."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+nlqe-core = { path = "../nlqe-core" }
+nlqe-lexer = { path = "../nlqe-lexer" }
+
+[lints]
+workspace = true
