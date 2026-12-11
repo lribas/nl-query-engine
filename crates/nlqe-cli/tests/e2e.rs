@@ -31,8 +31,8 @@ fn count_end_to_end() {
         pipe("How many orders where status is cancelled?"),
         r#"db.getCollection("orders").aggregate([
   { "$match": { "status": "cancelled" } },
-  { "$group": { "_id": null, "c0": { "$sum": 1 } } },
-  { "$project": { "_id": 0, "c0": 1 } },
+  { "$facet": { "g": [{ "$group": { "_id": null, "c0": { "$sum": 1 } } }] } },
+  { "$project": { "c0": { "$ifNull": [{ "$arrayElemAt": ["$g.c0", 0] }, 0] } } },
   { "$project": { "_id": 0, "count": "$c0" } }
 ])
 "#

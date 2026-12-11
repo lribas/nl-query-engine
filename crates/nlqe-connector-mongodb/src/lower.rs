@@ -264,8 +264,27 @@ impl Lowerer<'_> {
                     group.push((format!("c{}", a.column.0), accumulator(s, a)));
                     project.push((format!("c{}", a.column.0), Json::Int(1)));
                 }
-                self.stages.push(Json::obj(vec![("$group", Json::Object(group))]));
-                self.stages.push(Json::obj(vec![("$project", Json::Object(project))]));
+                if group_by.is_empty() {
+                    // `$group` emits nothing for empty input; wrap it so a global
+                    // aggregate always yields one row (count/sum 0, others null).
+                    let facet = Json::obj(vec![("g", Json::Array(vec![Json::obj(vec![("$group", Json::Object(group))])]))]);
+                    self.stages.push(Json::obj(vec![("$facet", facet)]));
+                    let cols = aggregates
+                        .iter()
+                        .map(|a| {
+                            let empty = if matches!(a.func, AggregateFn::Count | AggregateFn::Sum) { Json::Int(0) } else { Json::Null };
+                            let first = Json::obj(vec![(
+                                "$arrayElemAt",
+                                Json::Array(vec![Json::str(format!("$g.c{}", a.column.0)), Json::Int(0)]),
+                            )]);
+                            (format!("c{}", a.column.0), Json::obj(vec![("$ifNull", Json::Array(vec![first, empty]))]))
+                        })
+                        .collect();
+                    self.stages.push(Json::obj(vec![("$project", Json::Object(cols))]));
+                } else {
+                    self.stages.push(Json::obj(vec![("$group", Json::Object(group))]));
+                    self.stages.push(Json::obj(vec![("$project", Json::Object(project))]));
+                }
             }
             Plan::Project { input, columns: cols } => {
                 self.plan(input)?;
@@ -374,8 +393,8 @@ mod tests {
             mongosh(&count_ir()),
             r#"db.getCollection("orders").aggregate([
   { "$match": { "status": "cancelled" } },
-  { "$group": { "_id": null, "c0": { "$sum": 1 } } },
-  { "$project": { "_id": 0, "c0": 1 } },
+  { "$facet": { "g": [{ "$group": { "_id": null, "c0": { "$sum": 1 } } }] } },
+  { "$project": { "c0": { "$ifNull": [{ "$arrayElemAt": ["$g.c0", 0] }, 0] } } },
   { "$project": { "_id": 0, "count": "$c0" } }
 ])
 "#

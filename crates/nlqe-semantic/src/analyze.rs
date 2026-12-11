@@ -34,8 +34,14 @@ pub fn analyze(ast: &QueryAst, schema: &Schema, ctx: &AnalysisContext) -> Outcom
     let result = a.query(ast);
     match result {
         Some(analysis) if !a.diags.iter().any(Diagnostic::is_error) => {
-            debug_assert!(nlqe_ir::validate(&analysis.ir).is_empty(), "analysis produced invalid IR");
-            Outcome::ok_with(analysis, a.diags)
+            // Defense in depth: invalid IR becomes a diagnostic, never a panic.
+            let invalid = nlqe_ir::validate(&analysis.ir);
+            if invalid.is_empty() {
+                Outcome::ok_with(analysis, a.diags)
+            } else {
+                a.diags.extend(invalid.into_iter().map(|d| d.with_span(ast.span)));
+                Outcome::fail(a.diags)
+            }
         }
         _ => {
             if !a.diags.iter().any(Diagnostic::is_error) {
@@ -103,7 +109,12 @@ impl Analyzer<'_> {
         if !keys.is_empty() {
             plan = wrap(plan, &|input| Plan::Sort { input, keys: keys.clone() });
         }
-        if let Some(l) = &target.limit {
+        if let Some(l) = target.limit.as_ref().filter(|l| l.count == 0) {
+            self.diags.push(
+                Diagnostic::error(DiagnosticCode::ZeroLimit, "the limit must be at least 1").with_span(l.span),
+            );
+        }
+        if let Some(l) = target.limit.as_ref().filter(|l| l.count > 0) {
             let count = l.count;
             plan = wrap(plan, &|input| Plan::Limit { input, count, offset: 0 });
         }
@@ -291,6 +302,26 @@ impl Analyzer<'_> {
         );
     }
 
+    /// Warns when a field with declared known values is compared with something else.
+    fn warn_unknown_value(&mut self, f: FieldId, text: &str, span: Span) {
+        let fd = self.schema.field(f);
+        if fd.known_values.is_empty() {
+            return;
+        }
+        let names: Vec<&str> =
+            fd.known_values.iter().flat_map(|k| std::iter::once(k.phrase.as_str()).chain(k.synonyms.iter().map(String::as_str))).collect();
+        let mut d = Diagnostic::warning(
+            DiagnosticCode::UnknownValue,
+            format!("'{text}' is not a known {} (matching it literally)", fd.name),
+        )
+        .with_span(span)
+        .with_note(format!("known values: {}", fd.known_values.iter().map(|k| k.phrase.as_str()).collect::<Vec<_>>().join(", ")));
+        for s in suggest(text, &names) {
+            d = d.with_suggestion(s);
+        }
+        self.diags.push(d);
+    }
+
     fn value(&mut self, f: FieldId, v: &ValueLit) -> Option<Value> {
         let fd = self.schema.field(f);
         let known = |phrase: &str| {
@@ -304,9 +335,13 @@ impl Analyzer<'_> {
             (DataType::Float, ValueLit::Number { text, .. }) => text.parse::<f64>().ok().map(Value::Float),
             (DataType::Decimal, ValueLit::Number { text, .. }) => Some(Value::Decimal(text.clone())),
             (DataType::String | DataType::Identifier, ValueLit::Number { text, .. }) => Some(Value::String(text.clone())),
-            (DataType::String | DataType::Identifier, ValueLit::Text { text, .. }) => {
-                Some(Value::String(known(text).unwrap_or_else(|| text.clone())))
-            }
+            (DataType::String | DataType::Identifier, ValueLit::Text { text, .. }) => Some(Value::String(match known(text) {
+                Some(stored) => stored,
+                None => {
+                    self.warn_unknown_value(f, text, value_span(v));
+                    text.clone()
+                }
+            })),
             (DataType::String | DataType::Identifier, ValueLit::Term(t)) => {
                 let stored = t.terms.iter().find_map(|r| match self.schema.term(*r) {
                     Some(TermTarget::Value { field, index }) if *field == f => {
@@ -314,7 +349,14 @@ impl Analyzer<'_> {
                     }
                     _ => None,
                 });
-                Some(Value::String(stored.unwrap_or_else(|| t.words.join(" "))))
+                Some(Value::String(match stored {
+                    Some(stored) => stored,
+                    None => {
+                        let words = t.words.join(" ");
+                        self.warn_unknown_value(f, &words, t.span);
+                        words
+                    }
+                }))
             }
             (DataType::Date, ValueLit::Date { date, .. }) => Some(Value::Date(*date)),
             (DataType::DateTime, ValueLit::Date { date, .. }) => {
@@ -428,6 +470,24 @@ Output c0 as \"count\"
         assert_eq!(run("show amount").diagnostics[0].code, DiagnosticCode::NotAnEntity);
         let d = &run("show orders with amout over 3").diagnostics[0];
         assert_eq!((d.code, d.suggestions.clone()), (DiagnosticCode::UnknownField, vec!["amount".to_string()]));
+    }
+
+    #[test]
+    fn zero_limit_is_an_error_not_a_panic() {
+        let d = &run("show orders sorted by amount limit 0").diagnostics[0];
+        assert_eq!(d.code, DiagnosticCode::ZeroLimit);
+        assert!(d.span.is_some());
+    }
+
+    #[test]
+    fn unknown_value_of_enumerated_field_warns() {
+        let out = run("show orders with status shipd");
+        assert!(out.value.is_some());
+        let d = &out.diagnostics[0];
+        assert_eq!((d.code, d.severity), (DiagnosticCode::UnknownValue, nlqe_core::Severity::Warning));
+        assert_eq!(d.suggestions, ["shipped"]);
+        assert!(run("show orders with status shipped").diagnostics.is_empty());
+        assert!(run("show customers with city Lisbon").diagnostics.is_empty());
     }
 
     #[test]

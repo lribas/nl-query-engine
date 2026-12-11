@@ -89,6 +89,7 @@ codes! {
     AmbiguousTerm => "NLQ-M004", Semantic;
     TypeMismatch => "NLQ-M005", Semantic;
     UnknownField => "NLQ-M006", Semantic;
+    UnknownValue => "NLQ-M007", Semantic;
     UnsupportedPlan => "NLQ-Q001", Planner;
 }
 
