@@ -1,0 +1,12 @@
+[package]
+name = "nlqe-ir"
+description = "NLQE Query IR: a vendor-neutral tree of logical operators."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+nlqe-core = { path = "../nlqe-core" }
+
+[lints]
+workspace = true

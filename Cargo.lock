@@ -7,6 +7,13 @@ name = "nlqe-core"
 version = "0.1.0"
 
 [[package]]
+name = "nlqe-ir"
+version = "0.1.0"
+dependencies = [
+ "nlqe-core",
+]
+
+[[package]]
 name = "nlqe-lexer"
 version = "0.1.0"
 dependencies = [
