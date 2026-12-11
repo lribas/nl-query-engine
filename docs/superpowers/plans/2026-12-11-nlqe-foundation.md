@@ -1,10 +1,10 @@
-# NLQE Foundation Implementation Plan
+# NLQE MVP Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A compilable, unit-tested Rust workspace containing NLQE's foundational data structures and contracts (core, lexer, parser types + grammar, schema, IR, semantic contract), plus contract tests proving the models express the six reference questions.
+**Goal:** A minimal working NLQE: `nlqe "show all orders with amount over 100 sorted by amount desc limit 5"` prints tokens, AST, Query IR and a ready-to-paste `mongosh` aggregation pipeline, over an embedded sample schema. Tasks 1–12 are the MVP; "Future waves" at the end outline what follows.
 
-**Architecture:** Six crates under `crates/`, acyclic: `core` ← `lexer` ← `parser`; `core` ← `schema`; `core` ← `ir`; `semantic` depends on all. Every stage returns `Outcome<T>` (value + diagnostics). IR is a tree of logical operators referring to schema objects only via opaque ids from `core`.
+**Architecture:** Crates under `crates/`, acyclic: `core` ← `lexer` ← `parser`; `core` ← `schema`; `core` ← `ir`; `semantic` (parser, schema, ir); `connector-mongodb` (ir, schema); `cli` depends on all. Every stage returns `Outcome<T>` (value + diagnostics). IR is a tree of logical operators referring to schema objects only via opaque ids from `core`. The MVP language subset is single-entity: selection, filters with AND/OR/NOT, comparisons, sort, limit, count.
 
 **Tech Stack:** Rust stable, edition 2024, Cargo workspace (resolver 3), std only.
 
@@ -23,11 +23,11 @@
 
 ## Review Focus
 
-1. **Non-ASCII input** (`customers in São Paulo`): spans are byte offsets on char boundaries; the rendered caret line aligns by characters. → tests in Task 1 (render) and Task 3 (tokenize).
-2. **Empty / whitespace-only / `?`-only input**: `tokenize` returns an ok, empty token list without panicking. → Task 3.
-3. **Impossible calendar dates** (`2026-02-30`, `2026-13-01`): error `NLQ-L003` with span, no panic; `2028-02-29` accepted. → Task 2 (`Date::new`) and Task 3.
-4. **Comma-number ambiguity** (`1,000` vs `1,2` vs `10,00`): merged into one number only when every group after a comma has exactly 3 digits. → Task 3.
-5. **Same phrase naming two schema objects** (entity `category` and field `product.category`; case-variant entity names `Customer`/`customer`): collision recorded and both readings reach the lattice; case-variant names are a duplicate error. → Task 7 and Task 4.
+1. **Non-ASCII input** (`show customers with city "São Paulo"`): spans are byte offsets on char boundaries; caret line aligns by characters; the value reaches the pipeline intact. → Task 1 (render), Task 3 (tokenize), Task 12 (e2e).
+2. **Empty / whitespace-only / `?`-only input**: lexer returns ok-empty; parser reports `NLQ-P004`; CLI exits 1 without panicking. → Task 3, Task 9, Task 12.
+3. **Typos and wrong-entity fields** (`show oders`, `show orders with age over 3`): `NLQ-M002` with suggestion `orders`; `NLQ-M006` naming the entity. Never a guess. → Task 10.
+4. **Characters that are special downstream** (`contains "a.b"`, a literal containing `"` or `\`): regex metacharacters escaped in `$regex`; JSON strings escaped in mongosh output. → Task 11.
+5. **Same phrase naming two schema objects** (`city` on both `customer` and `order`; case-variant entity names): the parser keeps both term candidates in one leaf; semantic resolves by target entity, and reports `NLQ-M004` when still ambiguous; case-variant entity names are a duplicate error. → Task 4, Task 7, Task 9, Task 10.
 
 ---
 
@@ -60,6 +60,10 @@
 | `UndefinedNonTerminal` | `NLQ-P001` | Parser |
 | `UnreachableNonTerminal` | `NLQ-P002` | Parser |
 | `NonProductiveNonTerminal` | `NLQ-P003` | Parser |
+| `EmptyQuery` | `NLQ-P004` | Parser |
+| `UnexpectedToken` | `NLQ-P005` | Parser |
+| `IncompleteQuery` | `NLQ-P006` | Parser |
+| `AmbiguousParse` | `NLQ-P007` | Parser |
 | `EmptySchema` | `NLQ-S001` | Schema |
 | `DuplicateEntityName` | `NLQ-S002` | Schema |
 | `DuplicateFieldName` | `NLQ-S003` | Schema |
@@ -75,6 +79,12 @@
 | `DuplicateBinding` | `NLQ-I006` | Ir |
 | `MissingAggregateArgument` | `NLQ-I007` | Ir |
 | `Unsupported` | `NLQ-M001` | Semantic |
+| `UnknownEntity` | `NLQ-M002` | Semantic |
+| `NotAnEntity` | `NLQ-M003` | Semantic |
+| `AmbiguousTerm` | `NLQ-M004` | Semantic |
+| `TypeMismatch` | `NLQ-M005` | Semantic |
+| `UnknownField` | `NLQ-M006` | Semantic |
+| `UnsupportedPlan` | `NLQ-Q001` | Planner |
 
 - [ ] **Step 1: Write failing tests** in `diagnostic.rs` and `outcome.rs`:
 
@@ -399,19 +409,19 @@ NounPhrase -> ε [PassThrough]
   - `Modifier { Prepositional { prep: Prep, object: NounPhrase, span }, Condition(Condition), Adjective { word: TermPhrase, span } }`.
   - `Condition { And(Vec<Condition>), Or(Vec<Condition>), Not(Box<Condition>), Compare { subject: Operand, relation: Relation, object: Operand, span }, Temporal { subject: Option<AttributePhrase>, expr: TemporalExpr, span } }`.
   - `Operand { Attribute(AttributePhrase), Measure(MeasurePhrase), Value(ValueLit) }`.
-  - `ValueLit { Number { text: String, span }, Text { text: String, span }, Date { date: Date, span }, Term(TermPhrase) }` — numbers kept as canonical text so the AST stays `Eq`.
-  - `AttributePhrase { path: Vec<TermPhrase>, span }`; `MeasurePhrase { func: AggregateFn, of: Option<AttributePhrase>, span }`; `OrderPhrase { key: Operand, direction: Option<Direction>, span }`; `LimitPhrase { count: u64, span }`; `TermPhrase { words: Vec<String>, term: Option<TermRef>, span }`.
+  - `ValueLit { Number { text: String, span }, Text { text: String, span }, Date { date: Date, span }, Term(TermPhrase) }` — numbers kept as canonical text so the AST stays `Eq`. Quoted literals and unknown (`Content`) words both become `Text` (original token text, case kept).
+  - `AttributePhrase { path: Vec<TermPhrase>, span }`; `MeasurePhrase { func: AggregateFn, of: Option<AttributePhrase>, span }`; `OrderPhrase { key: Operand, direction: Option<Direction>, span }`; `LimitPhrase { count: u64, span }`; `TermPhrase { words: Vec<String>, terms: Vec<TermRef>, span }` — `terms` holds **every** schema candidate for the phrase (sorted; empty for unknown words), so a colliding phrase is one AST node and semantic picks by context. (Refinement of the spec's `term: Option<TermRef>`.)
   - `TemporalExpr { Absolute(Date), Month { year: i32, month: u8 }, Year(i32), Named(NamedPeriod), Relative { amount: u32, unit: TimeUnit, dir: RelDir }, Range { from: Box<TemporalExpr>, to: Box<TemporalExpr> }, Before(Box<TemporalExpr>), After(Box<TemporalExpr>) }`; `NamedPeriod { Today, Yesterday, Tomorrow, ThisWeek, ThisMonth, ThisQuarter, ThisYear }`; `RelDir { Last, Next, Ago }`.
   - `pub fn print_ast(ast: &QueryAst) -> String`.
 
-Printer rules: one node per line, children indented two spaces more than parent, spans never printed, `TermPhrase` printed as its words joined by space in double quotes, enum payloads via `Debug`, empty collections omitted, trailing `\n`. Node labels: `Query <Form>`, `List`/`Count`/`Measure`, `NounPhrase "<head>"` (+ ` quantifier=<Q>` if any), `Prepositional <Prep>`, `Adjective "<word>"`, `And`/`Or`/`Not`, `Compare <Relation>`, `Attribute "<a>" . "<b>"`, `Measure <Fn>`, `Value <number|"text"|date|term>`, `Temporal`, `GroupBy`, `OrderBy <Direction|default>`, `Limit <n>`, temporal exprs by `Debug`.
+Printer rules: one node per line, children indented two spaces more than parent, spans never printed, `TermPhrase` printed as its words joined by space in double quotes, enum payloads via `Debug`, empty collections omitted, trailing `\n`. Node labels: `Query <Form>`, `List`/`Count`/`Measure`, `NounPhrase "<head>"` (+ ` quantifier=<Q>` if any), `Prepositional <Prep>`, `Adjective "<word>"`, `And`/`Or`/`Not`, `Compare <Relation>`, `Attribute "<a>" . "<b>"`, `Measure <Fn>`, `Value 100` / `Value "Lisbon"` / `Value 2026-01-31` / `Value term "cancelled"`, `Temporal`, `GroupBy`, `OrderBy <Direction|default>`, `Limit <n>`, temporal exprs by `Debug`.
 
 - [ ] **Step 1: Write the failing test** (`ast_print.rs`) for reference question 1, `show all customers in Lisbon`:
 
 ```rust
 #[test] fn prints_list_with_prepositional_modifier() {
     let s = Span::new(0, 0);
-    let tp = |w: &str| TermPhrase { words: vec![w.into()], term: None, span: s };
+    let tp = |w: &str| TermPhrase { words: vec![w.into()], terms: vec![], span: s };
     let np = |head: &str| NounPhrase { quantifier: None, head: tp(head), modifiers: vec![], grouping: vec![], ordering: vec![], limit: None, span: s };
     let mut customers = np("customers");
     customers.quantifier = Some(Quantifier::All);
@@ -502,8 +512,12 @@ fn mini() -> SchemaBuilder {
 }
 ```
 
+Also add `src/sample.rs` with `pub fn sample_schema() -> Schema` (used by Tasks 10–12; panics if its own build fails) and test `sample_builds_cleanly` (no diagnostics; `collisions()` contains `["city"]`). Sample schema, declaration order:
+- `customer` / `customers` / storage `customers`: `id` Identifier `["_id"]` (identity), `name` String `["name"]`, `city` String `["address","city"]`, `age` Integer `["age"]`; default display `name, city`.
+- `order` / `orders` / storage `orders`: `id` Identifier `["_id"]` (identity), `number` String `["number"]`, `customer name` String `["customer","name"]` (synonym `client`), `amount` Decimal `["amount"]` (synonyms `value`, `price`), `status` String `["status"]` with known values `pending`, `shipped`, `cancelled` (synonym `canceled`) each stored as the same lowercase word, `quantity` Integer `["quantity"]` (synonym `units`), `city` String `["shipping","city"]`; default display `number, customer name, amount, status`.
+
 - [ ] **Step 2: Run** `cargo test -p nlqe-schema` — expect compile failure.
-- [ ] **Step 3: Implement** model, builder, validation and vocabulary.
+- [ ] **Step 3: Implement** model, builder, validation, vocabulary and sample.
 - [ ] **Step 4: Run** `cargo test -p nlqe-schema` + clippy — expect PASS.
 - [ ] **Step 5: Commit** `"Add schema model"`.
 
@@ -576,66 +590,281 @@ Plus one test per remaining code: unknown output column (I001), duplicate column
 
 ---
 
-### Task 9: `nlqe-semantic` contract + reference-question contract tests
+### Task 9: `nlqe-parser` Earley parser, MVP grammar, AST building
 
 **Files:**
-- Create: `crates/nlqe-semantic/Cargo.toml` (deps: core, lexer, parser, schema, ir), `src/lib.rs`, `src/names.rs`
-- Test: `crates/nlqe-semantic/tests/support/shop.rs`, `crates/nlqe-semantic/tests/contract.rs`
+- Create: `crates/nlqe-parser/src/earley.rs`, `src/build.rs`, `src/mvp_grammar.rs`; Modify: `src/lib.rs`
+
+**Interfaces:**
+- Consumes: `Grammar`, `GrammarBuilder`, `CategoryPattern`, `AstAction` (Task 5), AST + `print_ast` (Task 6), `LexLattice`, `Reading` (Task 4), codes `NLQ-P004..P007`.
+- Produces:
+  - `pub fn mvp_grammar() -> Grammar` (panics if its own `build` fails).
+  - `ParseTree { Node { production: ProductionId, children: Vec<ParseTree>, span: Span }, Leaf { category: LexCategory, words: Vec<String>, text: String, terms: Vec<TermRef>, span: Span } }` (`text` = original source slice).
+  - `pub fn parse_trees(lattice: &LexLattice, grammar: &Grammar, max_trees: usize) -> Result<Vec<ParseTree>, Diagnostic>` — all complete parses (up to `max_trees`), in deterministic order; `Err` = P004/P005/P006.
+  - `pub fn build_ast(tree: &ParseTree, grammar: &Grammar, source: &str) -> QueryAst`.
+  - `pub fn parse(lattice: &LexLattice, grammar: &Grammar, source: &str) -> Outcome<QueryAst>` — `parse_trees` with `max_trees = 16`, build each, dedupe equal ASTs; 1 → ok; >1 → `AmbiguousParse` (P007) with one `Alternative` per AST whose description is `print_ast` output (first 8).
+
+Algorithm: Earley recognizer over the lattice — a terminal at position `i` is scanned from `readings[i]` and advances to `i + len`. Before parsing, all `Term` readings at the same `(start, len)` are merged into one terminal whose `terms` lists every `TermRef` (sorted). ε-productions use the Aycock–Horspool nullable rule. Keep back-pointers per completed item and enumerate derivations depth-first, stopping at `max_trees`. Errors: no tokens → P004; no complete parse → find the furthest position any item reached; if it equals the token count → P006 (span = last token), else P005 with the span of the token at that position and a note `expected one of: …` (sorted, deduplicated terminal patterns predicted there).
+
+AST building: `PassThrough` forwards its single non-ε child; left-recursive `And`/`Or` chains flatten into one `Condition::And/Or` vector; `Compare` with two children (Attr, Value) means `Relation::Cmp(CompareOp::Eq)`; `Content` values become `ValueLit::Text` with original `text`; `Term` values become `ValueLit::Term`. A mismatch between action and children is a programming error (`unreachable!`).
+
+MVP grammar (exact; `<X>` = `Kind(X)`, `<X(..)>` = `Exact`):
+
+```text
+Query    -> <Command> NP                                [ListRequest]
+Query    -> <QuestionWord(HowMany)> NP                  [CountRequest]
+NP       -> QuantOpt Head CondOpt OrderOpt LimitOpt     [NounPhrase]
+QuantOpt -> ε | <Quantifier> | <Determiner>             [PassThrough]
+Head     -> <Term> | <Content>                          [TermPhrase]
+CondOpt  -> ε                                           [PassThrough]
+CondOpt  -> <Preposition(With)> Disj | <Relative> Disj  [ConditionModifier]
+Disj     -> Disj <Logical(Or)> Conj  [Or]   |  Conj     [PassThrough]
+Conj     -> Conj <Logical(And)> Unary [And] |  Unary    [PassThrough]
+Unary    -> <Logical(Not)> Unary [Not]      |  Atom     [PassThrough]
+Atom     -> Attr <Comparison> Value | Attr Value        [Compare]
+Attr     -> <Term> | <Content>                          [AttributePhrase]
+Value    -> <Number> | <Literal> | <Date> | <Term> | <Content>   [ValueLiteral]
+OrderOpt -> ε  [PassThrough]  |  <OrderMarker> Attr DirOpt  [Ordering]
+DirOpt   -> ε | <Direction>                             [PassThrough]
+LimitOpt -> ε  [PassThrough]  |  <LimitMarker> <Number>     [Limit]
+```
+
+- [ ] **Step 1: Write failing tests** in `earley.rs` (helper `ast(src)` = tokenize → classify with `Lexicon::english()` plus terms `orders`→`TermRef(0)`, `amount`→`TermRef(1)`, `status`→`TermRef(2)`, `cancelled`→`TermRef(3)`, `city`→`TermRef(4)` **and** `TermRef(5)` → `parse` with `mvp_grammar()`):
+
+```rust
+#[test] fn full_list_query() {
+    let out = ast("show all orders with amount over 100 and status \"cancelled\" sorted by amount desc limit 5");
+    assert_eq!(print_ast(&out.value.unwrap()),
+"Query Command
+  List
+    NounPhrase \"orders\" quantifier=All
+      And
+        Compare Cmp(Gt)
+          Attribute \"amount\"
+          Value 100
+        Compare Cmp(Eq)
+          Attribute \"status\"
+          Value \"cancelled\"
+      OrderBy Desc
+        Attribute \"amount\"
+      Limit 5
+");
+}
+#[test] fn count_with_where_and_known_value() {
+    let p = print_ast(&ast("how many orders where status is cancelled").value.unwrap());
+    assert!(p.starts_with("Query Question\n  Count\n"));
+    assert!(p.contains("Value term \"cancelled\""));
+}
+#[test] fn colliding_term_is_one_leaf() {
+    let a = ast("show orders with city Lisbon").value.unwrap();
+    // exactly one parse; the attribute carries both candidates
+    let Request::List { target } = a.request else { panic!() };
+    let Modifier::Condition(Condition::Compare { subject: Operand::Attribute(attr), .. }) = &target.modifiers[0] else { panic!() };
+    assert_eq!(attr.path[0].terms, [TermRef(4), TermRef(5)]);
+}
+#[test] fn errors() {
+    assert_eq!(ast("").diagnostics[0].code, DiagnosticCode::EmptyQuery);
+    assert_eq!(ast("show orders with").diagnostics[0].code, DiagnosticCode::IncompleteQuery);
+    let d = &ast("show orders sorted amount").diagnostics[0];
+    assert_eq!((d.code, d.span), (DiagnosticCode::UnexpectedToken, Some(Span::new(12, 18))));
+}
+#[test] fn ambiguous_grammar_yields_all_trees() {
+    // S -> A ; A -> <Content> <Content> | B <Content> ; B -> <Content>
+    // over "foo bar": parse_trees returns 2 trees
+}
+```
+
+The last test builds that grammar with `GrammarBuilder` and asserts `parse_trees(..).unwrap().len() == 2`.
+
+- [ ] **Step 2: Run** `cargo test -p nlqe-parser` — expect compile failure.
+- [ ] **Step 3: Implement** `earley.rs`, `build.rs`, `mvp_grammar.rs`.
+- [ ] **Step 4: Run** `cargo test -p nlqe-parser` + clippy — expect PASS.
+- [ ] **Step 5: Commit** `"Add Earley parser and MVP grammar"`.
+
+---
+
+### Task 10: `nlqe-semantic` minimal analysis (AST → IR)
+
+**Files:**
+- Create: `crates/nlqe-semantic/Cargo.toml` (deps: core, parser, schema, ir), `src/lib.rs`, `src/analyze.rs`, `src/names.rs`, `src/suggest.rs`
+
+**Interfaces:**
+- Consumes: AST (Task 6), `Schema`, `TermTarget`, `sample_schema()` (Task 7), IR + `validate` + `NameResolver` (Task 8), codes `NLQ-M001..M006`.
+- Produces:
+  - `AnalysisContext { pub now: DateTime, pub utc_offset_minutes: i32 }` (unused by the MVP, kept for dates).
+  - `IrNodePath(pub Vec<u32>)`; `Analysis { pub ir: QueryIr, pub provenance: Vec<(IrNodePath, Span)> }` (MVP: `[(root-path-to-Scan, head span)]`).
+  - `pub fn analyze(ast: &QueryAst, schema: &Schema, ctx: &AnalysisContext) -> Outcome<Analysis>`.
+  - `SchemaNames<'a>(pub &'a Schema)` implementing `NameResolver` (entity/field/relationship → their names).
+  - `pub fn suggest(word: &str, candidates: &[&str]) -> Vec<String>` — Levenshtein distance ≤ 2, sorted by (distance, word).
+
+Resolution rules:
+- **Target**: head `terms` filtered to `TermTarget::Entity`. None and `terms` empty → M002 `UnknownEntity` (span = head; suggestions = `suggest` over all entity names and plurals). None but `terms` non-empty → M003 `NotAnEntity`. More than one → M004 `AmbiguousTerm` with one alternative per entity.
+- **Attribute**: `terms` filtered to `Field`s of the target entity. None → M006 `UnknownField` (message names the entity; suggestions from that entity's field names). More than one → M004.
+- **Value** coerced by field type: `Integer` ← number without `.` → `Int`; `Float` ← number → `Float`; `Decimal` ← number → `Decimal(text)`; `String`/`Identifier` ← `Text` → `String`, or a `Term` that is a known value **of this field** → `String(stored)`, or `Text` matching a known value case-insensitively → `String(stored)`; `Date` ← `Date` literal → `Value::Date`; `DateTime` ← `Date` → `DateTime::start_of_day(date, ctx.utc_offset_minutes)`. Anything else → M005 `TypeMismatch` (span = value).
+- `Relation::Text(op)` → `Expr::TextMatch { op, case_sensitive: false, pattern }` (string fields only, else M005).
+- **IR shape**: `Scan(b0)` → `Filter` (if conditions) → `Sort` (if ordering; default `Asc`) → `Limit` (count, offset 0) → then for `List`: `Project` of `default_display` fields as columns `c0..` named by field name, `output` = same columns/labels; for `Count`: `Aggregate group=[] aggs=[c0: count(*) "count"]`, output `c0 as "count"`, and ordering/limit with `Count` → M001.
+- Collect every diagnostic found (do not stop at the first); `value` only when none is an error. Result IR must pass `nlqe_ir::validate` (debug-assert).
+
+- [ ] **Step 1: Write failing tests** in `analyze.rs` (helper `run(src) -> Outcome<Analysis>`: tokenize → classify with english + `sample_schema().vocabulary()` → `parse` with `mvp_grammar()` → `analyze`; `ctx.now = 2026-12-11T00:00:00Z`, offset 0):
+
+```rust
+#[test] fn list_query_to_ir() {
+    let s = sample_schema();
+    let a = run("show all orders with amount over 100 and status \"cancelled\" sorted by amount desc limit 5").value.unwrap();
+    assert_eq!(print_ir(&a.ir, &SchemaNames(&s)),
+"Project [c0: b0.number, c1: b0.customer name, c2: b0.amount, c3: b0.status]
+  Limit 5
+    Sort [b0.amount desc]
+      Filter ((b0.amount > 100) and (b0.status = \"cancelled\"))
+        Scan order as b0
+Output c0 as \"number\", c1 as \"customer name\", c2 as \"amount\", c3 as \"status\"
+");
+}
+#[test] fn count_with_known_value() {
+    let s = sample_schema();
+    let a = run("how many orders where status is canceled").value.unwrap();
+    assert_eq!(print_ir(&a.ir, &SchemaNames(&s)),
+"Aggregate group=[] aggs=[c0: count(*)]
+  Filter (b0.status = \"cancelled\")
+    Scan order as b0
+Output c0 as \"count\"
+");
+}
+#[test] fn city_resolved_by_target_entity() {
+    let s = sample_schema();
+    let a = run("show customers with city \"São Paulo\"").value.unwrap();
+    assert!(print_ir(&a.ir, &SchemaNames(&s)).contains("Filter (b0.city = \"São Paulo\")"));
+}
+#[test] fn diagnostics_not_guesses() {
+    let d = &run("show oders").diagnostics[0];
+    assert_eq!((d.code, d.suggestions.clone()), (DiagnosticCode::UnknownEntity, vec!["order".to_string(), "orders".to_string()]));
+    assert_eq!(run("show orders with age over 3").diagnostics[0].code, DiagnosticCode::UnknownField);
+    assert_eq!(run("show orders with amount over \"cheap\"").diagnostics[0].code, DiagnosticCode::TypeMismatch);
+    assert_eq!(run("how many orders sorted by amount").diagnostics[0].code, DiagnosticCode::Unsupported);
+}
+```
+
+Plus `ambiguous_synonym_reported`: a test-local schema where two fields of one entity share synonym `value` → `show items with value over 3` yields M004 with 2 alternatives. (`suggest("oders", …)` gives `order` (distance 1) before `orders` (distance 1, then alphabetical) — hence the pinned order.)
+
+- [ ] **Step 2: Run** `cargo test -p nlqe-semantic` — expect compile failure.
+- [ ] **Step 3: Implement** `analyze`, `SchemaNames`, `suggest`.
+- [ ] **Step 4: Run** `cargo test -p nlqe-semantic` + clippy — expect PASS.
+- [ ] **Step 5: Commit** `"Add minimal semantic analysis"`.
+
+---
+
+### Task 11: `nlqe-connector-mongodb` IR → aggregation pipeline (no driver)
+
+**Files:**
+- Create: `crates/nlqe-connector-mongodb/Cargo.toml` (deps: core, ir, schema), `src/lib.rs`, `src/json.rs`, `src/lower.rs`
+
+**Interfaces:**
+- Consumes: IR (Task 8), `Schema` + `sample_schema()` (Task 7), code `NLQ-Q001`.
+- Produces:
+  - `Json { Null, Bool(bool), Int(i64), Float(f64), Str(String), Array(Vec<Json>), Object(Vec<(String, Json)>), Shell(String) }` — `Shell` is printed verbatim (`NumberDecimal("100")`, `ISODate("…")`); `fn to_inline(&self) -> String`.
+  - `MongoPipeline { pub collection: String, pub stages: Vec<Json> }`; `fn to_mongosh(&self) -> String`.
+  - `pub fn lower(ir: &QueryIr, schema: &Schema) -> Outcome<MongoPipeline>`.
+
+Inline format: objects `{ "k": v, "k2": v }` (empty: `{}`), arrays `[a, b]`, strings JSON-escaped (`"` `\` and control chars). `to_mongosh`: `db.getCollection("<collection>").aggregate([` newline, each stage on its own line indented two spaces, comma-separated, then `])` and trailing `\n`.
+
+Lowering (post-order; the tree must contain exactly one `Scan` and no `Join`, else Q001):
+- `Scan` → sets collection = entity `storage_name`; fields resolve to dotted `path`.
+- `Filter` → `{ "$match": m }`. `m` for `Compare(field|column, literal)`: `Eq` → `{ key: v }`, others → `{ key: { "$gt"|"$gte"|"$lt"|"$lte"|"$ne": v } }` (literal on the left flips the operator); `And` → `{ "$and": [...] }`; `Or` → `{ "$or": [...] }`; `Not(x)` → `{ "$nor": [x] }`; `TextMatch` → `{ key: { "$regex": pattern, "$options": "i" } }` with regex metacharacters `\ ^ $ . | ? * + ( ) [ ] { } /` escaped, `^…` for StartsWith, `…$` for EndsWith; `InList` → `$in`; `IsNull` → `{ key: null }`; any other shape → `{ "$expr": … }` with `"$key"` references.
+- `Sort` → `{ "$sort": { key: 1 | -1 } }`; `Limit` → `{ "$skip": n }` (only if offset > 0) then `{ "$limit": n }`.
+- `Aggregate` → `{ "$group": { "_id": null | { "cN": "$path" }, "cM": { "$sum": 1 } | { "$sum"|"$avg"|"$min"|"$max": "$path" } } }` (count with arg → `{ "$sum": { "$cond": [{ "$ne": ["$path", null] }, 1, 0] } }`), followed by `{ "$project": { "_id": 0, "cN": "$_id.cN", …, "cM": 1 } }`.
+- `Project` → `{ "$project": { "_id": 0, "cN": "$path" } }`. **Shortcut:** when `Project` is the root and `output` lists exactly its columns in order, emit a single `{ "$project": { "_id": 0, "<label>": "$path" } }` and no rename stage.
+- `output` (otherwise) → final `{ "$project": { "_id": 0, "<label>": "$cN" } }`. Labels: `.` and a leading `$` replaced by `_`.
+- Columns referenced after `Aggregate`/`Project` use key `cN`.
+- Values: `Int` → number; `Float` → number (`{}`); `Decimal(s)` → `Shell("NumberDecimal(\"s\")")`; `String` → string; `Bool`; `Null`; `Date` → `Shell("ISODate(\"YYYY-MM-DD\")")`; `DateTime` → `Shell("ISODate(\"…Z\")")`.
+
+- [ ] **Step 1: Write failing tests** in `lower.rs` (IR built by hand over `sample_schema()`, looking ids up by name):
+
+```rust
+#[test] fn list_query_pipeline() {
+    // IR identical to Task 10's list_query_to_ir
+    assert_eq!(lower(&list_ir(), &sample_schema()).value.unwrap().to_mongosh(),
+r#"db.getCollection("orders").aggregate([
+  { "$match": { "$and": [{ "amount": { "$gt": NumberDecimal("100") } }, { "status": "cancelled" }] } },
+  { "$sort": { "amount": -1 } },
+  { "$limit": 5 },
+  { "$project": { "_id": 0, "number": "$number", "customer name": "$customer.name", "amount": "$amount", "status": "$status" } }
+])
+"#);
+}
+#[test] fn count_pipeline() {
+    assert_eq!(lower(&count_ir(), &sample_schema()).value.unwrap().to_mongosh(),
+r#"db.getCollection("orders").aggregate([
+  { "$match": { "status": "cancelled" } },
+  { "$group": { "_id": null, "c0": { "$sum": 1 } } },
+  { "$project": { "_id": 0, "c0": 1 } },
+  { "$project": { "_id": 0, "count": "$c0" } }
+])
+"#);
+}
+```
+
+Plus: `not_and_or` (`Not(Or(a, b))` → `{ "$nor": [{ "$or": [...] }] }`); `text_match_escapes` (`Contains "a.b"` → `{ "number": { "$regex": "a\\.b", "$options": "i" } }` in inline output); `string_escaping` (literal `say "hi"\` → `"say \"hi\"\\"`); `join_unsupported` (Q001); `nested_path` (`customer.city` filter key `"address.city"`).
+
+- [ ] **Step 2: Run** `cargo test -p nlqe-connector-mongodb` — expect compile failure.
+- [ ] **Step 3: Implement** `json.rs`, `lower.rs`.
+- [ ] **Step 4: Run** `cargo test -p nlqe-connector-mongodb` + clippy; `cargo tree -p nlqe-connector-mongodb` lists only workspace crates — expect PASS.
+- [ ] **Step 5: Commit** `"Add MongoDB pipeline lowering"`.
+
+---
+
+### Task 12: `nlqe-cli` end to end + README
+
+**Files:**
+- Create: `crates/nlqe-cli/Cargo.toml` (`[[bin]] name = "nlqe"`; deps: all workspace crates), `src/lib.rs`, `src/report.rs`, `src/main.rs`, `tests/e2e.rs`
+- Create: `README.md`
 
 **Interfaces:**
 - Consumes: everything above.
 - Produces:
-  - `AnalysisContext { pub now: DateTime, pub utc_offset_minutes: i32 }`.
-  - `IrNodePath(pub Vec<u32>)` — child indices from the IR root (Join: 0 = left, 1 = right; unary nodes: 0).
-  - `Analysis { pub ir: QueryIr, pub provenance: Vec<(IrNodePath, Span)> }`.
-  - `pub fn analyze(ast: &QueryAst, schema: &Schema, ctx: &AnalysisContext) -> Outcome<Analysis>` — returns `Outcome::fail` with one `Unsupported` (NLQ-M001) error spanning `ast.span`. Doc comment states the ambiguity contract from spec §6.7.
-  - `SchemaNames<'a>(pub &'a Schema)` implementing `nlqe_ir::NameResolver` (entity → entity name, field → field name, relationship → relationship name).
+  - `Report { pub source: String, pub tokens: Vec<Token>, pub lattice: Option<LexLattice>, pub ast: Option<QueryAst>, pub ir: Option<QueryIr>, pub pipeline: Option<MongoPipeline>, pub diagnostics: Vec<Diagnostic> }`.
+  - `pub fn run(question: &str, schema: &Schema, ctx: &AnalysisContext) -> Report` — runs each stage while the previous produced a value and no errors; collects all diagnostics.
+  - `pub enum Section { Tokens, Ast, Ir, Mongo }`; `pub fn render(report: &Report, sections: &[Section], schema: &Schema) -> String` — each present section as `== tokens ==` / `== ast ==` / `== ir ==` / `== mongodb ==` header then content; tokens section: one line per token, `{index:>2}  {text}  {readings as Category/len, comma-separated}`.
+  - `main`: usage `nlqe [--show tokens,ast,ir,mongo] "<question>"` (default all sections; `-h/--help` prints usage). Uses `sample_schema()` and `AnalysisContext` built once from `std::time::SystemTime::now()` in `main` only. Report to stdout; each diagnostic `render`ed to stderr. Exit codes: 0 ok, 1 any error diagnostic, 2 usage error.
 
-`shop.rs` builds the sample schema: entities `customer` (id, name, city at path `address.city`, `default_display` name+city), `order` (id, customer_id, amount Decimal, status String with known value `cancelled`→`"cancelled"`, placed_at DateTime as `default_date`), `product` (id, name, category), `order_line` (id, order_id, product_id, quantity Integer, amount Decimal with synonym `sales`); relationships `placed` (order.customer_id → customer.id, ManyToOne, synonym `bought`), `contains` (order_line.order_id → order.id, ManyToOne), `of_product` (order_line.product_id → product.id, ManyToOne).
+README (short, for whoever picks the project up next): what NLQE is and is not (no AI/ML), the pipeline diagram from spec §5, crate table, `cargo run -p nlqe-cli -- "show all orders with amount over 100 sorted by amount desc limit 5"` with its output, the supported sentence patterns, the sample schema, links to the spec and this plan, and the "Future waves" list.
 
-- [ ] **Step 1: Write failing tests** in `contract.rs`:
-  - `analyze_is_explicitly_unsupported`: `analyze(..)` → `value.is_none()`, single diagnostic with code `Unsupported`.
-  - `shop_schema_builds_cleanly`: `build()` has no errors; `entity_by_name("orders")` is `order`; `vocabulary()` contains phrase `["sales"]` targeting `order_line.amount`.
-  - For each reference question 1–6: `qN_ast()` (hand-built `QueryAst`) and `qN_ir(&Schema)` (hand-built `QueryIr` using ids looked up by name from the shop schema). Assert `validate(&ir).is_empty()` and exact `print_ir(&ir, &SchemaNames(&schema))` text, and that `print_ast(&ast)` is non-empty and starts with `Query `. Pinned IR texts:
+- [ ] **Step 1: Write failing tests** in `tests/e2e.rs`:
 
-```text
-q1  show all customers in Lisbon
-Project [c0: b0.name, c1: b0.city]
-  Filter (b0.city = "Lisbon")
-    Scan customer as b0
-Output c0 as "name", c1 as "city"
-
-q2  how many orders were placed last month   (ctx.now = 2026-12-11T10:00:00Z, offset 0)
-Aggregate group=[] aggs=[c0: count(*)]
-  Filter ((b0.placed_at >= 2026-11-01T00:00:00Z) and (b0.placed_at < 2026-12-01T00:00:00Z))
-    Scan order as b0
-Output c0 as "count"
-
-q4  average order amount per customer city
-Aggregate group=[c0: b1.city] aggs=[c1: avg(b0.amount)]
-  Join inner via placed
-    Scan order as b0
-    Scan customer as b1
-Output c0 as "city", c1 as "average amount"
-
-q5  orders over 100 and not cancelled sorted by date descending
-Sort [b0.placed_at desc]
-  Filter ((b0.amount > 100) and not (b0.status = "cancelled"))
-    Scan order as b0
-
-q6  customers who placed more than 3 orders
-Project [c3: c2]
-  Filter (c1 > 3)
-    Aggregate group=[c0: b0.id, c2: b0.name] aggs=[c1: count(b1.id)]
-      Join inner via placed
-        Scan customer as b0
-        Scan order as b1
-Output c3 as "name"
+```rust
+fn pipe(q: &str) -> String { run(q, &sample_schema(), &ctx()).pipeline.unwrap().to_mongosh() }
+#[test] fn list_end_to_end() { assert_eq!(pipe("show all orders with amount over 100 and status \"cancelled\" sorted by amount desc limit 5"), /* Task 11 list_query_pipeline text */); }
+#[test] fn count_end_to_end() { assert_eq!(pipe("How many orders where status is cancelled?"), /* Task 11 count_pipeline text */); }
+#[test] fn non_ascii_value_survives() { assert!(pipe("show customers with city \"São Paulo\"").contains(r#"{ "$match": { "address.city": "São Paulo" } }"#)); }
+#[test] fn errors_stop_cleanly() {
+    let r = run("", &sample_schema(), &ctx());
+    assert!(r.pipeline.is_none());
+    assert_eq!(r.diagnostics[0].code, DiagnosticCode::EmptyQuery);
+    assert_eq!(run("show oders", &sample_schema(), &ctx()).diagnostics[0].code, DiagnosticCode::UnknownEntity);
+}
+#[test] fn render_has_all_sections() {
+    let r = run("show orders", &sample_schema(), &ctx());
+    let out = render(&r, &[Section::Tokens, Section::Ast, Section::Ir, Section::Mongo], &sample_schema());
+    for h in ["== tokens ==", "== ast ==", "== ir ==", "== mongodb =="] { assert!(out.contains(h)); }
+}
 ```
 
-  q3 is Task 8's tree over the shop schema with names (`Join` of `order_line` and `product` via `of_product`, `sum(b0.amount)`). q6 groups by `name` too because an `Aggregate` hides its input bindings, so the `Project` can only see aggregate columns.
+- [ ] **Step 2: Run** `cargo test -p nlqe-cli` — expect compile failure.
+- [ ] **Step 3: Implement** `lib.rs`, `report.rs`, `main.rs`, `README.md`.
+- [ ] **Step 4: Run** `cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings`, then manually `cargo run -q -p nlqe-cli -- "show all orders with amount over 100 sorted by amount desc limit 5"` (exit 0, four sections) and `cargo run -q -p nlqe-cli -- "show oders"; echo $?` (diagnostic with `help: … order`, exit 1).
+- [ ] **Step 5: Commit** `"Add CLI and README"`.
 
-- [ ] **Step 2: Run** `cargo test -p nlqe-semantic` — expect compile failure.
-- [ ] **Step 3: Implement** `lib.rs`, `names.rs`, `shop.rs`, and the six AST/IR fixtures.
-- [ ] **Step 4: Run** `cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings` — expect all PASS.
-- [ ] **Step 5: Commit** `"Add semantic contract and reference tests"`.
+---
+
+## Future waves (not part of the MVP; each gets its own spec/plan)
+
+Each wave keeps the architecture in the design doc; nothing in the MVP must be undone.
+
+**Wave 2 — Real execution.** `mongodb` driver + `tokio` confined to `nlqe-connector-mongodb` (feature `driver`); `nlqe --execute --uri <mongodb-uri>` prints results as a table; schema loaded from a JSON file (`serde`, feature-gated); `nlqe-executor` crate takes over orchestration from the CLI.
+
+**Wave 3 — Language breadth (single entity).** Grouping (`per city`, `by month` → `DateTrunc`); measures on fields (`average amount of orders`, `total value per status`); superlatives and top-N (`top 5 orders by amount`); known values as adjectives (`cancelled orders`); absolute and relative dates (`since 2026-01-01`, `last month`, `in the last 30 days`) resolved with `AnalysisContext`; `IN` lists (`status pending or shipped`).
+
+**Wave 4 — Relationships and joins.** Possessives and paths (`customer's city`); relationship verbs (`customers who placed more than 3 orders`); `Join` lowered to `$lookup` + `$unwind`; post-aggregate filters (HAVING); ambiguity when two join paths exist.
+
+**Wave 5 — Robustness and explanations.** Contract tests for the six reference questions of the spec; schema-aware planner validation (type checking of every `Expr`); provenance for every IR node and a plain-English explanation of the query; CLI ambiguity UX (list alternatives, let the user pick); richer "did you mean" (synonyms, plurals).
+
+**Wave 6 — Extensibility.** A SQL backend (proves IR neutrality); `serde` feature for JSON dumps of every stage; stable library API for embedding NLQE in other applications.
