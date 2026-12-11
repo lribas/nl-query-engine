@@ -1,0 +1,16 @@
+[package]
+name = "nlqe-semantic"
+description = "NLQE semantic analysis: AST + schema → Query IR."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+nlqe-core = { path = "../nlqe-core" }
+nlqe-ir = { path = "../nlqe-ir" }
+nlqe-lexer = { path = "../nlqe-lexer" }
+nlqe-parser = { path = "../nlqe-parser" }
+nlqe-schema = { path = "../nlqe-schema" }
+
+[lints]
+workspace = true
