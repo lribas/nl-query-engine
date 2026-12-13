@@ -855,16 +855,10 @@ fn pipe(q: &str) -> String { run(q, &sample_schema(), &ctx()).pipeline.unwrap().
 
 ---
 
-## Future waves (not part of the MVP; each gets its own spec/plan)
+## Future waves
 
-Each wave keeps the architecture in the design doc; nothing in the MVP must be undone.
-
-**Wave 2 — Real execution.** `mongodb` driver + `tokio` confined to `nlqe-connector-mongodb` (feature `driver`); `nlqe --execute --uri <mongodb-uri>` prints results as a table; schema loaded from a JSON file (`serde`, feature-gated); `nlqe-executor` crate takes over orchestration from the CLI.
-
-**Wave 3 — Language breadth (single entity).** Grouping (`per city`, `by month` → `DateTrunc`); measures on fields (`average amount of orders`, `total value per status`); superlatives and top-N (`top 5 orders by amount`); known values as adjectives (`cancelled orders`); absolute and relative dates (`since 2026-01-01`, `last month`, `in the last 30 days`) resolved with `AnalysisContext`; `IN` lists (`status pending or shipped`).
-
-**Wave 4 — Relationships and joins.** Possessives and paths (`customer's city`); relationship verbs (`customers who placed more than 3 orders`); `Join` lowered to `$lookup` + `$unwind`; post-aggregate filters (HAVING); ambiguity when two join paths exist.
-
-**Wave 5 — Robustness and explanations.** Contract tests for the six reference questions of the spec; schema-aware planner validation (type checking of every `Expr`); provenance for every IR node and a plain-English explanation of the query; CLI ambiguity UX (list alternatives, let the user pick); richer "did you mean" (synonyms, plurals).
-
-**Wave 6 — Extensibility.** A SQL backend (proves IR neutrality); `serde` feature for JSON dumps of every stage; stable library API for embedding NLQE in other applications.
+Status: the MVP (Tasks 1–12) is done. The future waves were redefined on
+2026-12-13 around a schema-driven compiler with catalog readers, SQL and
+MongoDB backends, a corpus of 100+ questions and a browser UI. They are
+described with their success criteria in [docs/roadmap.md](../../roadmap.md).
+Each wave gets its own spec and plan before it starts.

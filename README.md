@@ -7,7 +7,19 @@ query IR. It uses **no AI or machine learning** — no LLMs, embeddings or
 probabilistic models — and it never silently guesses: unknown words, ambiguous
 terms and unsupported constructs are reported as coded diagnostics.
 
-The first backend is MongoDB: queries become aggregation pipelines.
+**Where it is going:** NLQE becomes a compiler driven by the *live* database
+schema.
+- It reads the catalogs of SQLite, PostgreSQL and MariaDB and samples their
+  values.
+- It infers MongoDB schemas from documents.
+- It grounds every word to a real entity and infers join paths.
+- It compiles one logical plan to SQL or to an aggregation pipeline: same
+  question, same query, always.
+
+See the [roadmap](docs/roadmap.md).
+
+**Today (MVP):** it works over a built-in sample schema and emits MongoDB
+aggregation pipelines.
 
 ## Try it
 
@@ -112,11 +124,27 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-## Next waves
+## Roadmap
 
-1. **MVP** (this code).
-2. **Real execution** — MongoDB driver behind a feature, `--execute --uri`, schema from JSON.
-3. **Language breadth** — grouping (`per city`), measures (`average amount`), top-N, adjectives (`cancelled orders`), dates (`last month`).
-4. **Relationships and joins** — `customer's city`, `customers who placed more than 3 orders`, `$lookup`.
-5. **Robustness and explanations** — reference-question contract tests, planner type checking, plain-English explanations.
-6. **Extensibility** — SQL backend, JSON dumps of every stage, stable library API.
+Details and success criteria are in [docs/roadmap.md](docs/roadmap.md).
+
+1. **MVP** ✅ (this code).
+2. **Catalog reader, schema graph, value index.** Covers SQLite, PostgreSQL
+   and MariaDB, plus a made-up seed database. Data sources are reached
+   through pluggable connectors configured by address (`--source
+   postgres://localhost/seed` or the `nlqe.sources` file). They are local
+   for now, and any host works by changing the address.
+3. **Lexicon from schema, chart parser, grounding and ranking.** Ranking uses
+   fixed, documented rules.
+4. **Logical plan, join-path inference, SQL backend, corpus tests.** The
+   corpus has 100+ questions with expected rows, checked on SQLite and
+   PostgreSQL.
+5. **MongoDB schema inference, pipeline backend, Rust pipeline evaluator.**
+   The evaluator covers `$match`, `$group`, `$lookup`, `$sort` and `$limit`.
+   A `mongodb://` connector cross-checks the results against
+   [smongo](https://pypi.org/project/smongo/), run locally.
+6. **Browser UI and incremental autocomplete** from the schema grammar.
+
+## License
+
+[MIT](LICENSE)
