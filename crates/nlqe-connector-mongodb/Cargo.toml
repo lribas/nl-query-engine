@@ -1,0 +1,14 @@
+[package]
+name = "nlqe-connector-mongodb"
+description = "NLQE MongoDB backend: Query IR → aggregation pipeline."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+nlqe-core = { path = "../nlqe-core" }
+nlqe-ir = { path = "../nlqe-ir" }
+nlqe-schema = { path = "../nlqe-schema" }
+
+[lints]
+workspace = true

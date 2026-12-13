@@ -1,7 +1,8 @@
 # NLQE Foundation — Design
 
 Date: 2026-12-11
-Status: draft, awaiting approval
+Status: approved; implemented as the MVP (wave 1). The direction beyond the MVP
+is in [docs/roadmap.md](../../roadmap.md).
 
 ## 1. Intent
 

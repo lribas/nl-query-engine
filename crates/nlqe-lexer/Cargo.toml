@@ -1,0 +1,12 @@
+[package]
+name = "nlqe-lexer"
+description = "NLQE tokenization, normalization and lexical classification."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+nlqe-core = { path = "../nlqe-core" }
+
+[lints]
+workspace = true

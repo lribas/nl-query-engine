@@ -1,0 +1,9 @@
+[package]
+name = "nlqe-core"
+description = "Shared primitives for NLQE: spans, ids, diagnostics, outcomes."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
